@@ -7,7 +7,7 @@
             <path d="M1 12h6m6 0h6"></path>
             <path d="M4.22 19.78l4.24-4.24m5.08-5.08l4.24-4.24"></path>
         </svg>
-        <h2 class="section-title">Veille Technologique</h2>
+        <h2 class="section-title">Veille technologique</h2>
     </div>
     
     <div class="tech-watch-content">
@@ -21,7 +21,7 @@
         </div>
         
         <div class="watch-articles">
-            <h3 class="watch-subtitle">Derniers Articles</h3>
+            <h3 class="watch-subtitle">Derniers articles</h3>
             <div class="articles-list">
                 <?php foreach ($data['tech_watch']['articles'] as $article): ?>
                 <div class="article-card">
@@ -84,7 +84,7 @@
         </div>
         
         <div class="watch-resources">
-            <h3 class="watch-subtitle">Sources de Veille</h3>
+            <h3 class="watch-subtitle">Sources de veille</h3>
             <div class="resources-list">
                 <?php foreach ($data['tech_watch']['sources'] as $source): ?>
                 <a href="<?php echo htmlspecialchars($source['url']); ?>" target="_blank" class="resource-item">

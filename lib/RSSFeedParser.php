@@ -13,10 +13,28 @@ class RSSFeedParser {
         if (!is_dir($this->cache_dir)) {
             mkdir($this->cache_dir, 0755, true);
         }
-        
-        // Pas de flux RSS externes - utiliser uniquement les articles statiques
-        // Les articles officiels SAP sont mis à jour manuellement
-        $this->feeds = [];
+
+        // Expiration quotidienne à minuit
+        $this->cache_time = $this->secondsUntilMidnight();
+
+        // Flux RSS externes activés (avec fallback manuel)
+        $this->feeds = [
+            [
+                'url' => 'https://news.sap.com/feed/',
+                'title' => 'SAP News',
+                'keywords' => ['sap', 'ai', 'artificial intelligence', 'machine learning', 'analytics', 'cloud', 's/4hana', 'automation', 'btp', 'datasphere']
+            ],
+            [
+                'url' => 'https://community.sap.com/t5/technology-blogs/tkb-p/technology-blogs/rss',
+                'title' => 'SAP Community Technology',
+                'keywords' => ['sap', 'ai', 'artificial intelligence', 'machine learning', 'datasphere', 'cap', 'abap', 'cloud', 'btp', 'integration', 'security']
+            ],
+            [
+                'url' => 'https://community.sap.com/t5/artificial-intelligence-blogs-posts/tkb-p/artificial-intelligence-blogs/rss',
+                'title' => 'SAP Community AI',
+                'keywords' => ['sap', 'ai', 'artificial intelligence', 'machine learning', 'generative', 'llm', 'joule']
+            ]
+        ];
     }
     
     /**
@@ -24,23 +42,51 @@ class RSSFeedParser {
      * @param int $limit Nombre d'articles à retourner
      * @return array Articles triés par pertinence
      */
-    public function getArticles($limit = 100) {
-        // Charger les articles statiques officiels SAP
-        $fallback_articles = require 'fallback_articles.php';
-        
-        // Garder les articles tels quels (les dates sont déjà formatées)
-        $all_articles = $fallback_articles;
-        
-        // Trier par score de pertinence (décroissant)
-        usort($all_articles, function($a, $b) {
-            if (($a['score'] ?? 0) != ($b['score'] ?? 0)) {
-                return ($b['score'] ?? 0) - ($a['score'] ?? 0);
+    public function getArticles($limit = 15) {
+    $all_articles = [];
+
+        // Charger les articles depuis les flux RSS
+        foreach ($this->feeds as $feed) {
+            $feed_articles = $this->parseFeed(
+                $feed['url'],
+                $feed['title'],
+                $feed['keywords'] ?? [],
+                $limit
+            );
+            $all_articles = array_merge($all_articles, $feed_articles);
+        }
+
+        if (empty($all_articles)) {
+            $fallback_articles = require 'fallback_articles.php';
+            $all_articles = $fallback_articles;
+        }
+
+        // Dé-dupliquer par lien (garder le plus récent)
+        $unique = [];
+        foreach ($all_articles as $article) {
+            $key = $article['link'] ?? $article['title'];
+            if (!isset($unique[$key])) {
+                $unique[$key] = $article;
+                continue;
             }
-            return 0;
+            $current_ts = strtotime($unique[$key]['raw_date'] ?? '') ?: 0;
+            $candidate_ts = strtotime($article['raw_date'] ?? '') ?: 0;
+            if ($candidate_ts > $current_ts) {
+                $unique[$key] = $article;
+            }
+        }
+
+        $all_articles = array_values($unique);
+
+        // Trier par date (plus récent en premier)
+        usort($all_articles, function($a, $b) {
+            $a_ts = strtotime($a['raw_date'] ?? '') ?: 0;
+            $b_ts = strtotime($b['raw_date'] ?? '') ?: 0;
+            return $b_ts <=> $a_ts;
         });
         
         // Retourner tous les articles (la pagination est gérée dans le modèle)
-        return $all_articles;
+        return array_slice($all_articles, 0, $limit);
     }
     
     /**
@@ -64,7 +110,18 @@ class RSSFeedParser {
             }
             
             // Récupérer le contenu
-            $feed_content = @file_get_contents($url);
+            $context = stream_context_create([
+                'http' => [
+                    'timeout' => 8,
+                    'header' => "User-Agent: PortfolioTechWatch/1.0\r\nAccept: application/rss+xml, application/xml;q=0.9, */*;q=0.8\r\n"
+                ],
+                'ssl' => [
+                    'verify_peer' => false,
+                    'verify_peer_name' => false
+                ]
+            ]);
+
+            $feed_content = @file_get_contents($url, false, $context);
             
             if (!$feed_content) {
                 // Si le feed ne fonctionne pas, retourner les articles en cache ancien ou vide
@@ -257,28 +314,24 @@ class RSSFeedParser {
         try {
             $timestamp = strtotime($date_string);
             if ($timestamp === false) {
-                return 'Date récente';
+                return $date_string;
             }
-            
-            $now = time();
-            $diff = $now - $timestamp;
-            
-            // Afficher le temps écoulé
-            if ($diff < 86400) { // Moins d'1 jour
-                $hours = floor($diff / 3600);
-                return 'Il y a ' . $hours . 'h';
-            } elseif ($diff < 604800) { // Moins d'1 semaine
-                $days = floor($diff / 86400);
-                return 'Il y a ' . $days . 'j';
-            } elseif ($diff < 2592000) { // Moins d'1 mois
-                $weeks = floor($diff / 604800);
-                return 'Il y a ' . $weeks . 'w';
-            } else {
-                return date('d M Y', $timestamp);
-            }
+
+            return date('d/m/Y', $timestamp);
         } catch (Exception $e) {
-            return 'Date récente';
+            return $date_string;
         }
+    }
+
+    /**
+     * Calcule le nombre de secondes jusqu'au prochain minuit
+     */
+    private function secondsUntilMidnight() {
+        $now = new DateTime('now');
+        $next_midnight = new DateTime('tomorrow');
+        $next_midnight->setTime(0, 0, 0);
+        $seconds = $next_midnight->getTimestamp() - $now->getTimestamp();
+        return max(60, $seconds);
     }
     
     /**
